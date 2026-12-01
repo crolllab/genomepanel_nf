@@ -92,7 +92,8 @@ files is rejected.
 | `-work-dir` | `path` | `./work` | Directory for temporary and intermediate files. Use a fast scratch filesystem for large datasets. Note the single dash — `--workdir` is not a pipeline parameter and the pipeline will tell you so. |
 | `--help` | flag | — | Print all parameters with their defaults and exit. |
 | `--outdir` | `path` | `./nf_output` | Directory for final output files. |
-| `--slurm_queue` | `string` | — | **Required with `-profile slurm`.** Name of the SLURM partition to submit all jobs to. The partition should allow a maximum walltime of at least 7 days for large datasets. Shorter limits (1–2 days) may work for smaller genomes or low-depth sequencing, but any job exceeding the partition's walltime limit will fail. |
+| `--slurm_queue` | `string` | — | **Required with `-profile slurm`.** Name of the SLURM partition to submit all jobs to. Tasks ask for up to 7 days of walltime, so the partition should allow that; on a partition with a shorter limit, also set `--slurm_max_time`. The pipeline checks the partition's limit with `sinfo` at startup. |
+| `--slurm_max_time` | `duration` | — | Cap every task's walltime request at this value (e.g. `12h`, `2d`), for a partition whose time limit is under 7 days. Tasks that need longer are killed when they reach it. See [SLURM and concurrency](#slurm-and-concurrency). |
 
 ---
 
@@ -110,7 +111,7 @@ Provide either or both of `--reads` and `--SRA_index`, optionally together with 
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `--SRA_index` | `path` | — | Path to a plain-text file listing NCBI/ENA single or paired-end Illumina read accessions (one per line). Accepts `SRR`, `SRX`, `SRP`, `PRJNA`, `ERR`, etc. |
+| `--SRA_index` | `path` | — | Path to a plain-text file listing NCBI/ENA single or paired-end Illumina read accessions (one per line). Accepts `SRR`, `SRX`, `SRP`, `PRJNA`, `ERR`, etc. PacBio and Oxford Nanopore runs resolved from it are skipped with a warning; list PacBio HiFi runs in `--hifi_SRA_index`. |
 | `--NCBI_API_key` | `string` | — | **Highly recommended with `--SRA_index`.** Passed to E-utilities as `NCBI_API_KEY`, raising the metadata lookup rate limit from 3 to 10 requests/second. Get your personal [NCBI API key](https://account.ncbi.nlm.nih.gov/). |
 | `--SRR_sample_map` | `path` | `false` | CSV file mapping run IDs to sample names, optionally with a library ID (`Run_ID,Sample_Name[,Library_ID]`, no header). Must be comma-separated — a tab-separated file is rejected at startup, because sample names are looked up by comma and every lookup would silently miss. A leading UTF-8 byte-order mark (common in CSVs saved from Excel) is stripped automatically, so it cannot silently break the first line's lookup. See [Getting started](getting-started.md) for format. |
 
@@ -134,7 +135,7 @@ Optional long-read input, given separately from Illumina reads.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `--hifi_reads` | `glob` | — | Glob pattern pointing to PacBio HiFi FASTQ files (`.fastq`, `.fq`, optionally gzipped), **one file per run**. The run ID is the file name without its FASTQ extension and must be unique. It must not match any `--reads` run or any accession listed for download, since the same run would otherwise be merged into its sample twice. Single-quote the pattern; separate several locations with `;`. |
-| `--hifi_SRA_index` | `path` | — | Plain-text file listing PacBio HiFi SRA/ENA accessions, one per line — in the same format as `--SRA_index`, but a separate file. An accession may not be listed in both. Paired-end runs resolved from it are skipped with a warning, since they cannot be PacBio data. |
+| `--hifi_SRA_index` | `path` | — | Plain-text file listing PacBio HiFi SRA/ENA accessions, one per line — in the same format as `--SRA_index`, but a separate file. An accession may not be listed in both. Runs that SRA does not list as PacBio (e.g. Oxford Nanopore) and paired-end runs are skipped with a warning. |
 
 HiFi runs can be given on their own or together with Illumina input. They are not trimmed
 (HiFi reads are consensus-called and adapter-free) and are mapped with
@@ -172,9 +173,12 @@ joint-genotyped with the rest of the panel.
       pipeline; a long-read caller such as DeepVariant is generally more accurate for
       HiFi indels. SNP calls are less affected. The same caution is printed at startup
       whenever HiFi input is given.
-    - Only HiFi (CCS) reads are supported. Older PacBio subread or CLR data in the SRA
-      downloads without error but maps poorly under the CCS preset. Check that each
-      accession is a HiFi run.
+    - Only HiFi (CCS) reads are supported. Oxford Nanopore runs listed in
+      `--hifi_SRA_index` are recognised from their SRA metadata and skipped with a warning.
+      Older PacBio subread or CLR data cannot be told apart from HiFi that way: it downloads
+      without error but maps poorly under the CCS preset. Check that each accession is a
+      HiFi run (the file name on ENA is not a reliable guide: some HiFi runs are stored as
+      `*_subreads.fastq.gz`).
     - Unaligned PacBio BAM (`hifi_reads.bam`) is not accepted by `--hifi_reads`. Convert
       it first with `samtools fastq hifi_reads.bam | gzip > run.fastq.gz`.
     - HiFi runs appear in `4_bwa_mapping/` as `<run>_HiFi` columns, but not in the fastp
@@ -535,19 +539,34 @@ them for your cluster.
 
     **Recommended:** use a partition with a 7-day (or unlimited) walltime limit.
 
-    **Shorter partitions (1–2 days)** may still work if:
+    A job that asks for more time than its partition allows is not rejected: SLURM
+    accepts it and leaves it pending for good (reason `PartitionTimeLimit`), so a run
+    on such a partition would wait forever without starting a task. The pipeline
+    therefore checks the partition's limit with `sinfo` at startup and stops with an
+    error when it is shorter than 7 days.
+
+    **Shorter partitions** can still be used with `--slurm_max_time`, which caps every
+    task's request at the given walltime:
+
+    ```bash
+    nextflow run main.nf -profile slurm --slurm_queue short --slurm_max_time 12h [other params]
+    ```
+
+    This works when every task fits within the cap, which is likely if:
 
     - Your reference genome is small (e.g. bacteria, fungi)
     - Sequencing depth is low
     - The number of samples is modest
 
-    If a job exceeds the partition's walltime limit, SLURM will kill it and the pipeline will fail at that step. Use `-resume` to restart from the last completed task after switching to a longer partition.
+    A task that reaches the cap is killed by SLURM, and its retries are killed the same
+    way. Use `-resume` to restart from the last completed task after switching to a
+    longer partition.
 
     To list available partitions and their maximum walltimes on your cluster:
     ```bash
-    scontrol show partition | grep -E "PartitionName|MaxTime"
+    sinfo -o "%P %l"
     ```
-    This prints each partition name alongside its `MaxTime` limit. A value of `UNLIMITED` means no walltime cap.
+    A value of `infinite` means no walltime cap.
 
     Example usage:
     ```bash

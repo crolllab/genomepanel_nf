@@ -48,7 +48,7 @@ clone).
 | SRR2584679 |   | REL4532A | Ara+3 | 10,000 |
 
 
-### PacBio HiFi run (experimental; not pre-downloaded)
+### PacBio HiFi run (not pre-downloaded)
 
 No PacBio HiFi data exist for the LTEE clones, so the HiFi examples use a
 **different *E. coli* isolate**: a clinical isolate from BioProject
@@ -111,7 +111,7 @@ population-genetic results — in particular, the KING matrix is `-inf` because 
 carry no heterozygous calls (running the same data with `--ploidy 2` does not change this), and
 PCA and LD estimates from three samples are not interpretable.
 
-### PacBio HiFi input (experimental)
+### PacBio HiFi input
 
 HiFi reads are not trimmed. They are mapped with `pbmm2` (`--preset CCS`) and
 then called together with the Illumina samples. Each HiFi run gets its own read

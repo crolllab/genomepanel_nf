@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.2.1 — 2026-12-01
+
+### Fixes
+
+- **HaplotypeCaller no longer crashes on long reads.** With PacBio HiFi data, GATK's native PairHMM could overflow the Java thread stack at loci that differ from the reference, and GATK died without an error message (exit 245) at the same place on every retry. `GATKHC` now runs with a 256 MB thread stack.
+- **`GATKHC` stops retrying failures that will not go away.** Out-of-memory kills are still retried with more memory; any other failure is retried once, then stops the run with the GATK error.
+- **Runs in the wrong accession list are skipped.** A non-PacBio run (e.g. Oxford Nanopore) in `--hifi_SRA_index`, or a PacBio/Nanopore run in `--SRA_index`, is skipped with a warning instead of being mapped as the wrong data type. `NCBI_download_urls.tsv` gains a `Platform` column.
+- **Short SLURM partitions are caught at startup.** A job asking for more walltime than its partition allows stays pending forever. The pipeline now checks the partition's limit with `sinfo` and stops with an explanation.
+
+### New features
+
+- **`--slurm_max_time`** caps every task's walltime, for partitions with a limit under 7 days.
+
+### Changes
+
+- PacBio HiFi input is no longer labelled experimental.
+- Requires Nextflow 24.04 or later.
+
+---
+
 ## v1.2.0 — 2026-10-30
 
 ### New features

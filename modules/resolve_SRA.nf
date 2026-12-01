@@ -30,7 +30,10 @@ process SRAresolve {
     > NCBI_download_urls_tmp.tsv
     
     # Header for URL file
-    echo -e "SRR_ID\tLayout\tURL_1\tURL_2\tSource" > NCBI_download_urls_tmp.tsv
+    # Platform (runinfo column 19: ILLUMINA, PACBIO_SMRT, OXFORD_NANOPORE, ...)
+    # lets the workflow skip runs given in the wrong list -- a Nanopore run in
+    # --hifi_SRA_index, a long-read run in --SRA_index.
+    echo -e "SRR_ID\tLayout\tURL_1\tURL_2\tSource\tPlatform" > NCBI_download_urls_tmp.tsv
 
     # Read all accessions into array
     accessions=( \$(grep -v '^\\s*\$' ${accessions_file}) )
@@ -43,11 +46,12 @@ process SRAresolve {
         | efetch -format runinfo 2>/dev/null \
         | tail -n +2 \
         | while IFS= read -r line; do
-            # Extract run ID (first column) and layout (16th column)
+            # Extract run ID (first column), layout (16th) and platform (19th)
             run_id=\$(echo "\$line" | cut -d',' -f1)
             layout=\$(echo "\$line" | cut -d',' -f16)
+            platform=\$(echo "\$line" | cut -d',' -f19)
             
-            echo "Processing \$run_id with layout '\$layout'" >&2
+            echo "Processing \$run_id with layout '\$layout', platform '\$platform'" >&2
             
             # Try to get ENA FTP URLs (provides direct FASTQ links)
             ena_response=\$(wget -qO- "https://www.ebi.ac.uk/ena/portal/api/filereport?accession=\$run_id&result=read_run&fields=fastq_ftp" | tail -n +2)
@@ -90,10 +94,10 @@ process SRAresolve {
             
             # Classify by layout and save to temporary file
             if [[ "\$layout" == "PAIRED" ]]; then
-                echo -e "\$run_id\tPE\t\$url1\t\$url2\t\$source" >> NCBI_download_urls_tmp.tsv
+                echo -e "\$run_id\tPE\t\$url1\t\$url2\t\$source\t\$platform" >> NCBI_download_urls_tmp.tsv
                 echo "Added \$run_id to PE file (source: \$source)" >&2
             elif [[ "\$layout" == "SINGLE" ]]; then
-                echo -e "\$run_id\tSE\t\$url1\t\t\$source" >> NCBI_download_urls_tmp.tsv
+                echo -e "\$run_id\tSE\t\$url1\t\t\$source\t\$platform" >> NCBI_download_urls_tmp.tsv
                 echo "Added \$run_id to SE file (source: \$source)" >&2
             else
                 echo "Warning: Unknown layout '\$layout' for \$run_id" >&2

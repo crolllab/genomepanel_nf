@@ -6,7 +6,7 @@ nextflow.enable.dsl=2
 include { SRAresolve } from '../modules/resolve_SRA'
 include { SRAdownloadPE } from '../modules/download_SRA'
 include { SRAdownloadSE } from '../modules/download_SRA'
-// PacBio HiFi runs (experimental) are resolved and downloaded by the same
+// PacBio HiFi runs are resolved and downloaded by the same
 // processes as Illumina runs, under aliases so that their resources and
 // publish location can be set separately in nextflow.config.
 include { SRAresolve as SRAresolveHiFi } from '../modules/resolve_SRA'
@@ -137,9 +137,22 @@ workflow gp_wf {
     // First run SRAresolve to get SRR IDs and URLs
     SRAresolve(sra_file_ch)
 
-    // Parse the URL file to create download channels with ENA URLs
-    url_data = SRAresolve.out.url_file
+    // Parse the URL file to create download channels with ENA URLs.
+    // Long-read runs listed here would be trimmed with fastp and mapped with
+    // bwa-mem2 as if they were single-end Illumina reads, so they are skipped
+    // with a warning instead. An empty Platform (metadata without one) is kept.
+    url_rows = SRAresolve.out.url_file
         .splitCsv(sep: '\t', header: true)
+        .branch { row ->
+            long_read: row.Platform in ['PACBIO_SMRT', 'OXFORD_NANOPORE']
+            short_read: true
+        }
+    url_rows.long_read.subscribe { row ->
+        def hint = row.Platform == 'PACBIO_SMRT' ? "List PacBio HiFi runs in --hifi_SRA_index instead." :
+                                                     "Oxford Nanopore reads are not supported."
+        log.warn "--SRA_index: SRA lists ${row.SRR_ID} as a ${row.Platform} run, not short-read data -- skipped. ${hint}"
+    }
+    url_data = url_rows.short_read
     
     // Split into PE and SE channels with URL information
     pe_with_urls = url_data
@@ -215,17 +228,27 @@ workflow gp_wf {
     combined_pe_ch = sra_pe_formatted.mix(local_pe_formatted)
 
     // ---------------------
-    // PacBio HiFi reads (EXPERIMENTAL): SRA downloads and/or local FASTQ
+    // PacBio HiFi reads: SRA downloads and/or local FASTQ
     // ---------------------
     // Each HiFi run is one FASTQ. Tuples: [run_id, reads, consumed].
     if (params.hifi_SRA_index) {
         SRAresolveHiFi(channel.fromPath(params.hifi_SRA_index, checkIfExists: true))
+        // Only PacBio runs are mapped as HiFi. On 2026-11-24 a Nanopore run
+        // listed here was mapped with pbmm2's HiFi preset and passed on to
+        // HaplotypeCaller as if it were HiFi. An empty Platform (metadata
+        // without one) is given the benefit of the doubt, as before.
         hifi_rows = SRAresolveHiFi.out.url_file
             .splitCsv(sep: '\t', header: true)
             .branch { row ->
+                not_pacbio: row.Platform && row.Platform != 'PACBIO_SMRT'
                 single: row.Layout == 'SE'
                 paired: true
             }
+        hifi_rows.not_pacbio.subscribe { row ->
+            def hint = row.Platform == 'OXFORD_NANOPORE' ? "Oxford Nanopore reads are not supported." :
+                                                            "Put short-read accessions in --SRA_index."
+            log.warn "--hifi_SRA_index: SRA lists ${row.SRR_ID} as a ${row.Platform} run, not PacBio HiFi data -- skipped. ${hint}"
+        }
         // PacBio runs are registered as SINGLE; a PAIRED one cannot be HiFi.
         hifi_rows.paired.subscribe { row ->
             log.warn "--hifi_SRA_index: ${row.SRR_ID} is a paired-end run, so it cannot be PacBio HiFi data -- skipped. Put Illumina accessions in --SRA_index."

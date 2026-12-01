@@ -37,7 +37,7 @@ def knownParams() {
         'cnv', 'cnv_bin_length', 'cnv_gene_annotation', 'cnv_gene_feature',
         'cnv_contig_ploidy_priors', 'cnv_exclude_intervals', 'cnv_max_copy_number',
         'cnv_shard_bins', 'cnv_min_mapq', 'cnv_min_qs', 'cnv_bin_matrix', 'cnv_gc_correction',
-        'slurm_queue'
+        'slurm_queue', 'slurm_max_time'
     ] as Set
 }
 
@@ -68,7 +68,7 @@ def nextflowOptionAliases() {
 def stringParams() {
     ['reference', 'reads', 'SRA_index', 'bam_input', 'bwa_index',
      'hifi_reads', 'hifi_SRA_index',
-     'SRR_sample_map', 'slurm_queue', 'outdir', 'NCBI_API_key',
+     'SRR_sample_map', 'slurm_queue', 'slurm_max_time', 'outdir', 'NCBI_API_key',
      'cnv_gene_annotation', 'cnv_gene_feature', 'cnv_contig_ploidy_priors', 'cnv_exclude_intervals']
 }
 
@@ -273,6 +273,130 @@ def nearestExisting(p) {
     if (p == null) return null
     if (p.exists()) return p
     return nearestExisting(p.getParent())
+}
+
+// ---------------------
+// SLURM partition time limit
+// ---------------------
+// Every task asks SLURM for the walltime set in nextflow.config (up to 7 days).
+// A partition with a shorter MaxTime does not reject such a job: it accepts it
+// and leaves it pending for good (reason PartitionTimeLimit). On 2026-11-23 a
+// run on a 12 h partition sat for a week without starting a single task.
+
+// SLURM time strings: "infinite"/"UNLIMITED", "D-HH:MM:SS", "D-HH:MM", "D-HH",
+// "HH:MM:SS", "MM:SS", "MM". Returns milliseconds, Long.MAX_VALUE for no limit,
+// or null when the string is not a time.
+def slurmTimeMillis(String raw) {
+    def s = raw?.trim()
+    if (!s) return null
+    if (s.toLowerCase() in ['infinite', 'unlimited']) return Long.MAX_VALUE
+    if (!(s ==~ /^(\d+-)?\d+(:\d+){0,2}$/)) return null
+    def days = 0L
+    def clock = s
+    if (s.contains('-')) {
+        days = s.tokenize('-')[0] as long
+        clock = s.tokenize('-')[1]
+    }
+    def parts = clock.tokenize(':').collect { x -> x as long }
+    // With a day count the fields are HH[:MM[:SS]]; without one they are
+    // MM, MM:SS or HH:MM:SS.
+    def seconds = 0L
+    if (s.contains('-')) {
+        seconds = parts[0] * 3600L + (parts.size() > 1 ? parts[1] * 60L : 0L) + (parts.size() > 2 ? parts[2] : 0L)
+    } else if (parts.size() == 3) {
+        seconds = parts[0] * 3600L + parts[1] * 60L + parts[2]
+    } else if (parts.size() == 2) {
+        seconds = parts[0] * 60L + parts[1]
+    } else {
+        seconds = parts[0] * 60L
+    }
+    return (days * 86400L + seconds) * 1000L
+}
+
+// The partition's MaxTime in milliseconds as sinfo reports it; null when sinfo
+// is not available or does not know the partition (then nothing is checked).
+def partitionMaxTimeMillis(String partition) {
+    try {
+        def proc = ['sinfo', '-h', '-p', partition, '-o', '%l'].execute()
+        def out = new StringBuilder()
+        proc.consumeProcessOutput(out, new StringBuilder())
+        proc.waitForOrKill(15000)
+        if (proc.exitValue() != 0) return null
+        def limits = out.toString().readLines()*.trim().findAll { line -> line }
+                        .collect { line -> slurmTimeMillis(line) }.findAll { ms -> ms != null }
+        return limits ? limits.max() : null
+    } catch (Exception _e) {
+        return null
+    }
+}
+
+// The longest `time` any process asks for in the configuration (nextflow.config
+// plus any -c file). Dynamic (closure) values cannot be read here and are skipped.
+def longestConfiguredTime() {
+    def longest = null
+    def processConfig = workflow.session.config.process
+    if (!(processConfig instanceof Map)) return null
+    processConfig.each { key, value ->
+        if (!key.toString().startsWith('withName:') || !(value instanceof Map)) return
+        try {
+            def t = value.time
+            if (t == null || t instanceof Closure) return
+            def d = t as nextflow.util.Duration
+            if (longest == null || d.toMillis() > longest.toMillis()) longest = d
+        } catch (Exception _e) {
+            // closure needing task context, or an unparsable value: not ours to judge
+        }
+    }
+    return longest
+}
+
+def formatMillis(long ms) {
+    if (ms == Long.MAX_VALUE) return 'no limit'
+    return new nextflow.util.Duration(ms).toString()
+}
+
+def checkSlurmTime(List problems, List warnings) {
+    def onSlurm = workflow.profile.tokenize(',').contains('slurm')
+    def capRaw = params.slurm_max_time ? params.slurm_max_time.toString().trim() : ''
+    def cap = null
+    if (capRaw) {
+        try {
+            cap = capRaw as nextflow.util.Duration
+        } catch (Exception _e) {
+            addProblem(problems, "--slurm_max_time '${capRaw}' is not a duration",
+                       ["Give it as a Nextflow duration, e.g.  --slurm_max_time 12h  or  --slurm_max_time 2d"])
+            return
+        }
+        if (!onSlurm) {
+            warnings << "--slurm_max_time has no effect without -profile slurm."
+            return
+        }
+    }
+    if (!onSlurm || !params.slurm_queue) return
+
+    def limit = partitionMaxTimeMillis(params.slurm_queue.toString())
+    if (limit == null) return
+    def longest = longestConfiguredTime()
+    if (longest == null) return
+    long asked = cap ? Math.min(cap.toMillis(), longest.toMillis()) : longest.toMillis()
+    if (asked <= limit) return
+
+    def partitionLimit = formatMillis(limit)
+    if (cap) {
+        addProblem(problems, "--slurm_max_time ${capRaw} is longer than the time limit of partition '${params.slurm_queue}' (${partitionLimit})",
+                   ["SLURM would leave every task asking for more than ${partitionLimit} pending forever.",
+                    "Set --slurm_max_time to at most ${partitionLimit}, or choose a partition with a longer limit."])
+    } else {
+        addProblem(problems, "Partition '${params.slurm_queue}' has a time limit of ${partitionLimit}, but pipeline tasks ask for up to ${longest}",
+                   ["SLURM accepts such jobs but never starts them (reason: PartitionTimeLimit), so the run",
+                    "would wait forever. Either:",
+                    "  * choose a partition that allows ${longest} or more, or",
+                    "  * add  --slurm_max_time ${partitionLimit}  to cap every task at the partition limit.",
+                    "    Most tasks finish well within a few hours, but any task that needs longer is",
+                    "    killed when it reaches the cap, and fails again on retry.",
+                    "",
+                    "List partitions and their limits with:  sinfo -o '%P %l'"])
+    }
 }
 
 // The output directory is only touched by publishDir, late in the run. Check it
@@ -527,7 +651,7 @@ def checkAccessionFile(String name, String summaryKey, List problems, List warni
     return accessions
 }
 
-// PacBio HiFi FASTQ files (experimental), one file per run. The run ID -- and,
+// PacBio HiFi FASTQ files, one file per run. The run ID -- and,
 // without --SRR_sample_map, the sample name -- is the file name minus its
 // FASTQ extension. Returns those run IDs, or null if the input is unusable.
 def hifiRunId(String filename) {
@@ -1119,7 +1243,7 @@ def validateParams(strayArgs = null) {
                     "  --reads      'path/to/*_{1,2}.fastq.gz'   local paired-end FASTQ files",
                     "  --SRA_index  accessions.txt               SRA/ENA accessions, one per line",
                     "  --bam_input  'path/to/*.bam'              pre-processed, indexed BAM files",
-                    "or, experimentally, PacBio HiFi reads:",
+                    "and/or PacBio HiFi reads:",
                     "  --hifi_reads     'path/to/*.fastq.gz'     local HiFi FASTQ, one file per run",
                     "  --hifi_SRA_index hifi_accessions.txt      HiFi SRA/ENA accessions, one per line"])
     }
@@ -1176,11 +1300,12 @@ def validateParams(strayArgs = null) {
     // --pcr-indel-model CONSERVATIVE, which the pipeline does not change) was
     // built for short reads. That has not been benchmarked here.
     if (params.hifi_reads || params.hifi_SRA_index)
-        warnings << ("PacBio HiFi input is experimental: reads are mapped with pbmm2 (--preset CCS), not " +
+        warnings << ("PacBio HiFi input: reads are mapped with pbmm2 (--preset CCS), not " +
                      "trimmed, and called with GATK HaplotypeCaller alongside any Illumina runs. Treat INDEL calls " +
                      "in samples with HiFi data as less trustworthy than SNPs: HiFi's main error is a wrong " +
                      "homopolymer length, and HaplotypeCaller's indel error model was built for short reads and " +
-                     "has not been benchmarked on HiFi data in this pipeline.")
+                     "has not been benchmarked on HiFi data in this pipeline. Only PacBio HiFi (CCS) reads are " +
+                     "supported: Oxford Nanopore and PacBio CLR data are not.")
     checkBamInput(problems, warnings, summary)
     checkBwaIndex(problems, warnings, summary)
     checkCnv(reference, ploidy, problems, warnings, summary)
@@ -1189,12 +1314,12 @@ def validateParams(strayArgs = null) {
     if (workflow.profile.tokenize(',').contains('slurm') && !params.slurm_queue) {
         addProblem(problems, "--slurm_queue is required when using -profile slurm",
                    ["Give the name of the SLURM partition to submit to, e.g.  --slurm_queue long",
-                    "The partition should allow a walltime of at least 7 days for large datasets.",
-                    "Shorter limits (1-2 days) may still work for smaller genomes or low-depth",
-                    "sequencing, but any job exceeding the limit will be killed by SLURM.",
+                    "Tasks ask for up to 7 days, so the partition should allow that. On a partition",
+                    "with a shorter limit, add --slurm_max_time <limit> to cap every task at it.",
                     "",
-                    "List partitions and their limits with:  scontrol show partition | grep -E 'PartitionName|MaxTime'"])
+                    "List partitions and their limits with:  sinfo -o '%P %l'"])
     }
+    checkSlurmTime(problems, warnings)
 
     def outdirIssue = outdirProblem(params.outdir.toString())
     if (outdirIssue)
@@ -1261,7 +1386,7 @@ def helpMessage() {
                                merged and re-deduplicated into a single sample.
                                --bam_input 'bams/*.bam'
 
-   PacBio HiFi input (EXPERIMENTAL; combines with --reads and --SRA_index)
+   PacBio HiFi input (combines with --reads and --SRA_index)
      --hifi_reads <glob>       HiFi FASTQ files, one per run. Not trimmed;
                                mapped with pbmm2 (--preset CCS). The run ID is
                                the file name without its FASTQ extension.
@@ -1351,6 +1476,8 @@ def helpMessage() {
 
    Execution
      --slurm_queue <name>      SLURM partition. Required with -profile slurm.
+     --slurm_max_time <time>   Cap every task's walltime (e.g. 12h) for a
+                               partition with a time limit under 7 days.
      --genomicsdb_batch_size <n>  Samples per GenomicsDBImport batch.        [200]
 
    Nextflow options (note the single dash)

@@ -1,5 +1,5 @@
 // =============================================================================
-//  PacBio HiFi read mapping with pbmm2 (EXPERIMENTAL)
+//  PacBio HiFi read mapping with pbmm2
 // =============================================================================
 //  HiFi runs (--hifi_reads, --hifi_SRA_index) take their own path from reads to
 //  a read-grouped BAM, then join the Illumina runs at the per-sample merge in

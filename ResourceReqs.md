@@ -62,7 +62,7 @@ See gp_wf.nf.
 
 | Process | Time | CPUs | Memory | maxForks | errorStrategy | maxRetries |
 |---------|------|------|--------|----------|---------------|------------|
-| `GATKHC` | 7d | 1 | 4 GB × attempt | 500 | `retry` | 6 |
+| `GATKHC` | 7d | 1 | 4 GB × attempt | 500 | `retry` on OOM (137/143/247) or 141; other failures retried once, then **`finish`** | 6 |
 | `GenomicsDBImport` | 7d | 2 | 16 GB × attempt | 150 | `retry` on OOM (137/143/247), else **`finish`** | 6 |
 | `GenotypeGVCFs` | 7d | 1 | 16 GB × attempt | 150 | `retry` on OOM (137/143/247), else **`finish`** | 6 |
 | `MergeGVCFs` | 1d | 1 | 2 GB × attempt | — | `retry` | 6 |
@@ -181,6 +181,24 @@ counter in the task's own cgroup (`memory.events`) before and after the main
 command, and report any failure
 that coincides with an OOM kill as 247 so it is retried with more memory.
 Where that counter cannot be read (no cgroup v2), the original status is kept.
+
+`GATKHC` follows the same rule, with two additions: exit 141 is retried too
+(SIGPIPE in Nextflow's task wrapper when `/scratch` stalls as a task ends,
+although the task itself succeeded), and any other failure gets one more
+attempt before the run stops. Until v1.2.0 it retried everything: on
+2026-11-24 a HaplotypeCaller crash that recurs at the same locus on every
+attempt was retried six times at 4 → 28 GB, about 35 hours of compute, before
+the run died anyway.
+
+That crash is also why `GATKHC` runs Java with `-Xss256m` and
+`OMP_STACKSIZE=256M`, and pins `--native-pair-hmm-threads` to the task's CPUs.
+GATK's native (Intel GKL) PairHMM keeps its matrices on the calling thread's
+stack, sized by read × haplotype length. With long reads (PacBio HiFi, ONT) at
+loci that differ from the reference this can exceed the JVM's default 1 MB
+thread stack, and the JVM dies of SIGSEGV with no error message: exit 245,
+which is `-11` as the `gatk` wrapper reports it. 2 MB was enough at the loci
+that failed; the stack is reserved address space, so the larger setting costs
+no job memory.
 
 ### The SRA download retry loop
 

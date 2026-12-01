@@ -170,6 +170,12 @@ Please cite the underlying tools if you use them through this pipeline.
 
 ## Release notes
 
+### v1.2.1 *(December 2026)*
+
+- Fixes HaplotypeCaller crashing without an error message (exit 245) on PacBio HiFi samples; `GATKHC` no longer retries failures that are not out-of-memory kills six times.
+- Nanopore runs listed as HiFi, and long-read runs listed as Illumina, are skipped with a warning.
+- A SLURM partition whose time limit is shorter than the pipeline's requests is caught at startup; `--slurm_max_time` caps task walltime for such partitions.
+
 ### v1.2.0 *(October 2026)*
 
 - **Copy-number variant calling** with `--cnv`: GATK gCNV in cohort mode gives per-sample deletion and duplication segments, per-gene copy numbers from a GTF/GFF3 annotation (gene presence/absence), and per-contig ploidy (aneuploidy, accessory chromosomes). Results are in `11_cnv/`.
@@ -264,7 +270,7 @@ Questions, bug reports and feature requests are welcome on the [GitHub Issues](h
 
 If you use genomepanel_nf in your research, please cite:
 
-> Croll, D. (2026). _genomepanel_nf_ - a highly efficient Nextflow pipeline for reference genome variant calling of large genome panels (v1.2.0). Zenodo. [https://doi.org/10.5281/zenodo.19392838](https://doi.org/10.5281/zenodo.19392838)
+> Croll, D. (2026). _genomepanel_nf_ - a highly efficient Nextflow pipeline for reference genome variant calling of large genome panels (v1.2.1). Zenodo. [https://doi.org/10.5281/zenodo.19392838](https://doi.org/10.5281/zenodo.19392838)
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19392838.svg)](https://doi.org/10.5281/zenodo.19392838)
 
