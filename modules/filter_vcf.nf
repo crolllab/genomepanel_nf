@@ -29,7 +29,7 @@ process FilterVCFs {
     input_file="genotyped.${interval_safe}.vcf.gz"
     output_file="filtered.${interval_safe}.vcf.gz"
        
-    gatk IndexFeatureFile -I \${input_file}
+    gatk --java-options "-XX:-UsePerfData --enable-native-access=ALL-UNNAMED" IndexFeatureFile -I \${input_file}
     gatk --java-options "-Xmx${task.memory.toGiga()-2}g -XX:-UsePerfData --enable-native-access=ALL-UNNAMED" VariantFiltration \
         --tmp-dir ./gatk_tmp \
         -R $reference \
@@ -45,6 +45,6 @@ process FilterVCFs {
         --filter 'BaseQRankSum > $BaseQRankSum_upper' --filter-name 'BaseQRankSum'
     
     # Create index for concatenation
-    gatk IndexFeatureFile -I \${output_file}
+    gatk --java-options "-XX:-UsePerfData --enable-native-access=ALL-UNNAMED" IndexFeatureFile -I \${output_file}
     """
 }

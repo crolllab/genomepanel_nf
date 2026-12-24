@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.2.2 — 2026-12-25
+
+### Fixes
+
+- **`FilterVCFs` and `CleanVCFs` no longer crash at random when many jobs share a node.** `gatk IndexFeatureFile` was the one GATK command still running without `-XX:-UsePerfData`. Java processes in different containers could then overwrite each other's performance-counter file in `/tmp/hsperfdata_<user>/` and die with a SIGBUS (exit 250). Affected tasks succeeded when retried, so results are not affected. The option is now set for every GATK command, and for the Picard commands (`gatkIndex`, `addRG`, `dupRemoval`), which had the same gap.
+
+### Changes
+
+- Resuming a run started with an earlier version (`-resume`) repeats the Picard steps and everything after them, because their commands changed.
+
+---
+
 ## v1.2.1 — 2026-12-01
 
 ### Fixes

@@ -22,14 +22,14 @@ process dupRemoval {
 
     script:
     """
-    picard -Xmx${task.memory.toGiga()-2}g MarkDuplicates \
+    picard -Xmx${task.memory.toGiga()-2}g -XX:-UsePerfData MarkDuplicates \
         -INPUT $rg_bam \
         -OUTPUT ${sample_id}_RG_dedup.bam \
         -METRICS_FILE ${sample_id}_DUP_metrics.txt \
         -REMOVE_DUPLICATES false \
         --VALIDATION_STRINGENCY SILENT
 
-    picard -Xmx${task.memory.toGiga()-2}g BuildBamIndex \
+    picard -Xmx${task.memory.toGiga()-2}g -XX:-UsePerfData BuildBamIndex \
         -INPUT ${sample_id}_RG_dedup.bam \
         -OUTPUT ${sample_id}_RG_dedup.bam.bai
     """

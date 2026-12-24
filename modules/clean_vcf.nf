@@ -20,7 +20,7 @@ process CleanVCFs {
     input_file="filtered.${interval_safe}.vcf.gz"
     output_file="clean.${interval_safe}.vcf.gz"
        
-    gatk IndexFeatureFile -I \${input_file}
+    gatk --java-options "-XX:-UsePerfData --enable-native-access=ALL-UNNAMED" IndexFeatureFile -I \${input_file}
     
     # Conditionally exclude non-variants based on parameter
     if [ "${params.call_invar_sites}" = "true" ]; then
@@ -37,6 +37,6 @@ process CleanVCFs {
         --exclude-filtered \${NON_VAR_OPTS} --remove-unused-alternates
     
     # Create index for concatenation
-    gatk IndexFeatureFile -I \${output_file}
+    gatk --java-options "-XX:-UsePerfData --enable-native-access=ALL-UNNAMED" IndexFeatureFile -I \${output_file}
     """
 }

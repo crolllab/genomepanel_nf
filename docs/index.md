@@ -170,6 +170,10 @@ Please cite the underlying tools if you use them through this pipeline.
 
 ## Release notes
 
+### v1.2.2 *(December 2026)*
+
+- Fixes occasional Java crashes (exit 250) in `FilterVCFs` and `CleanVCFs` when many jobs run in parallel on one node.
+
 ### v1.2.1 *(December 2026)*
 
 - Fixes HaplotypeCaller crashing without an error message (exit 245) on PacBio HiFi samples; `GATKHC` no longer retries failures that are not out-of-memory kills six times.
@@ -270,7 +274,7 @@ Questions, bug reports and feature requests are welcome on the [GitHub Issues](h
 
 If you use genomepanel_nf in your research, please cite:
 
-> Croll, D. (2026). _genomepanel_nf_ - a highly efficient Nextflow pipeline for reference genome variant calling of large genome panels (v1.2.1). Zenodo. [https://doi.org/10.5281/zenodo.19392838](https://doi.org/10.5281/zenodo.19392838)
+> Croll, D. (2026). _genomepanel_nf_ - a highly efficient Nextflow pipeline for reference genome variant calling of large genome panels (v1.2.2). Zenodo. [https://doi.org/10.5281/zenodo.19392838](https://doi.org/10.5281/zenodo.19392838)
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19392838.svg)](https://doi.org/10.5281/zenodo.19392838)
 

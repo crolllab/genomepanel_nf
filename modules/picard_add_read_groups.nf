@@ -28,7 +28,7 @@ process addRG {
     // really do share a library. Give the map file a third column
     // (Run_ID,Sample_Name,Library_ID) to state the true library instead.
     """
-    picard -Xmx${task.memory.toGiga()-2}g AddOrReplaceReadGroups \
+    picard -Xmx${task.memory.toGiga()-2}g -XX:-UsePerfData AddOrReplaceReadGroups \
         -INPUT $sorted_bam \
         -OUTPUT ${run_id}_RG.bam \
         -RGID ${run_id} \
